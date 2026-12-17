@@ -1,0 +1,97 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<title>skinny GEMM bench</title>
+<pre id="log"></pre>
+<script type="module">
+// Micro-benchmark of the weight-streaming GEMM on the model's shapes. Each shape gets a graph of C copies of
+// Y_i = A W_i + b_i with distinct weights (C * |W| >= 160 MB, so the 64 MB L2 cannot hold them, like in the model),
+// and the launches are repeated in ONE compute pass between two timestamps (keeps the GPU clocked up).
+// gemm_us = per GEMM launch only; full_us = per GEMM incl. the split-K reduction launch of the bench graph.
+// ?wf=f32|f16|q8&variants=[{...SKINNY overrides}]&shapes=[[M,N,K],...]
+import { GraphRunner } from './src/runtime.js';
+import { SKINNY, SLOT } from './src/ops.js';
+const q = new URLSearchParams(location.search);
+const log = (...a) => { const s = a.join(' '); document.getElementById('log').textContent += s + '\n'; console.log(s); };
+const rep = { params: Object.fromEntries(q), rows: [] };
+try {
+  const ad = await navigator.gpu.requestAdapter();
+  const dev = await ad.requestDevice({ requiredFeatures: ['timestamp-query', 'subgroups'].filter((f) => ad.features.has(f)), requiredLimits: { maxStorageBufferBindingSize: ad.limits.maxStorageBufferBindingSize, maxBufferSize: ad.limits.maxBufferSize } });
+  dev.addEventListener('uncapturederror', (e) => log('GPU error', e.error.message));
+  const wf = q.get('wf') || 'f32';
+  const shapes = JSON.parse(q.get('shapes') || '[[16,3072,1024],[16,1024,2048],[16,2048,1024],[16,1024,1024],[9,512,2048],[25,2048,512],[64,512,512],[32,1536,512],[16,512,1536]]');
+  const variants = JSON.parse(q.get('variants') || '[{}]');
+  const reps = +(q.get('reps') || 20);
+  const base = { ...SKINNY };
+  const qs = dev.createQuerySet({ type: 'timestamp', count: 2 });
+  const qb = dev.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  const qr = dev.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  async function timePass(R, sel) {
+    const enc = dev.createCommandEncoder();
+    const pass = enc.beginComputePass({ timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
+    for (let r = 0; r < reps; r++) for (const k of sel) {
+      const L = R.launches[k];
+      pass.setPipeline(L.pipe); pass.setBindGroup(0, R.bg, [k * SLOT]); pass.dispatchWorkgroups(...L.wg);
+    }
+    pass.end();
+    enc.resolveQuerySet(qs, 0, 2, qb, 0); enc.copyBufferToBuffer(qb, 0, qr, 0, 16);
+    dev.queue.submit([enc.finish()]);
+    await qr.mapAsync(GPUMapMode.READ);
+    const t = new BigInt64Array(qr.getMappedRange().slice(0)); qr.unmap();
+    return Number(t[1] - t[0]) / 1e3; // us
+  }
+  for (const [M, N, K] of shapes) {
+    const bytesPer = { f32: 4, f16: 2, q8: 1 }[wf];
+    const wbytes = K * N * bytesPer, wal = Math.ceil(wbytes / 256) * 256;
+    const C = Math.min(64, Math.max(2, Math.ceil(160e6 / wbytes)));
+    const values = [{ n: 'A', s: [M, K], t: 'f32' }], nodes = [], outputs = [];
+    let off = 0;
+    for (let c = 0; c < C; c++) {
+      const w = values.length;
+      values.push({ n: 'W' + c, s: [K, N], t: 'f32', c: { o: off, kn: 1, f: wf === 'f32' ? undefined : wf, so: off + wal } });
+      off += wal + (wf === 'q8' ? Math.ceil(N * 4 / 256) * 256 : 0);
+      values.push({ n: 'b' + c, s: [N], t: 'f32', c: { o: off } }); off += Math.ceil(N * 4 / 256) * 256;
+      values.push({ n: 'Y' + c, s: [M, N], t: 'f32' });
+      nodes.push({ op: 'Gemm', name: 'g' + c, i: [0, w, w + 1], o: [w + 2], a: {} });
+      outputs.push(w + 2);
+    }
+    const graph = { values, nodes, inputs: [0], outputs, weight_bytes: off };
+    const w = new Uint8Array(off);
+    { // weights: pseudo-random small values in the right format
+      const f = new Float32Array(w.buffer);
+      for (let i = 0; i < f.length; i++) f[i] = ((i * 7919) % 1000) / 1000 - 0.5;
+      if (wf !== 'f32') for (const v of values) if (v.c && v.c.kn) {
+        if (wf === 'f16') { const h = new Uint16Array(w.buffer, v.c.o, K * N); for (let i = 0; i < h.length; i++) h[i] = 0x3000 + (i * 7919 % 2048); }
+        const sc = new Float32Array(w.buffer, v.c.so ?? 0, wf === 'q8' ? N : 0); sc.fill(1 / 127);
+      }
+    }
+    const A = new Float32Array(M * K); for (let i = 0; i < A.length; i++) A[i] = ((i * 31) % 97) / 97 - 0.5;
+    const W0 = wf === 'f32' ? new Float32Array(w.buffer, 0, K * N) : null, b0 = new Float32Array(w.buffer, values[2].c.o, N);
+    for (const v of variants) {
+      Object.assign(SKINNY, base, v);
+      const R = new GraphRunner(dev, JSON.parse(JSON.stringify(graph)));
+      R.planOpts = { splitk: true };
+      await R.init(w);
+      const out = await R.run({ A });
+      let maxd = 0;
+      if (W0) for (let s = 0; s < 64; s++) {
+        const m = (s * 5) % M, n = (s * 977) % N;
+        let acc = b0[n]; for (let k = 0; k < K; k++) acc += A[m * K + k] * W0[k * N + n];
+        maxd = Math.max(maxd, Math.abs(acc - out.Y0[m * N + n]));
+      }
+      const gsel = R.launches.map((L, k) => (L.kind === 'gemm' ? k : -1)).filter((k) => k >= 0);
+      const all = R.launches.map((_, k) => k);
+      await timePass(R, all);
+      const tg = [], ta = [];
+      for (let i = 0; i < 5; i++) { tg.push(await timePass(R, gsel)); ta.push(await timePass(R, all)); }
+      const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+      const gemmUs = med(tg) / (reps * C), fullUs = med(ta) / (reps * C);
+      const L0 = R.launches[gsel[0]];
+      const row = { M, N, K, wf, v, wg: L0.wg.join('x'), copies: C, gemm_us: +gemmUs.toFixed(2), full_us: +fullUs.toFixed(2), GBs: Math.round(wbytes / gemmUs / 1e3), maxd };
+      rep.rows.push(row);
+      log(JSON.stringify(row));
+      R.destroy();
+    }
+  }
+} catch (e) { rep.error = String(e && e.stack || e); log('ERROR', rep.error); }
+await fetch('/result', { method: 'POST', body: JSON.stringify(rep) });
+</script>

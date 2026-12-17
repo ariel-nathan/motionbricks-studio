@@ -1,0 +1,6 @@
+{
+  "version": 3,
+  "preset": "gait_forward_jog",
+  "label": "Light jog",
+  "values": [97, 108, 1, 1, 2, 108]
+}

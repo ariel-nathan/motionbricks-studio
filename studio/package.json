@@ -1,0 +1,16 @@
+{
+  "name": "motionbricks-studio",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node serve.mjs",
+    "mcp": "node mcp.mjs",
+    "test": "node check-data.mjs && node check-gait.mjs && node check-essentials.mjs && node check-editing.mjs && node check-exchange.mjs && node check-commands.mjs",
+    "test:browser": "node check-editor.cjs && node check-browser.cjs && node check-inference.cjs && node check-figure.cjs",
+    "test:mcp": "node check-mcp.mjs"
+  },
+  "devDependencies": { "playwright": "1.66.0" }
+}

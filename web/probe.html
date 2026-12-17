@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU probe</title>
+<script type="module">
+const out = { userAgent: navigator.userAgent, crossOriginIsolated, hardwareConcurrency: navigator.hardwareConcurrency };
+try {
+  const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  out.adapter = ad ? { info: Object.fromEntries(Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(ad.info))).filter(([k, d]) => d.get).map(([k]) => [k, ad.info[k]])),
+    features: [...ad.features], limits: Object.fromEntries(Object.keys(Object.getPrototypeOf(ad.limits)).map((k) => [k, ad.limits[k]])) } : null;
+  if (ad) {
+    const L = {};
+    for (const k in ad.limits) L[k] = ad.limits[k];
+    out.adapter.limits = L;
+  }
+} catch (e) { out.error = String(e); }
+await fetch('/result', { method: 'POST', body: JSON.stringify(out) });
+</script>

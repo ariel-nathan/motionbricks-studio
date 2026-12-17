@@ -1,0 +1,64 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<title>ORT-web graph benchmark</title>
+<pre id="log"></pre>
+<script type="module">
+// Graph-level test of ONNX Runtime Web on the MotionBricks SOMA graph: feeds the reference's encoded inputs, compares
+// pred_global_motions/pred_num_tokens with ONNX Runtime CPU, and times session.run (outputs read back to the CPU).
+// Query: ?model=build/x.onnx&data=build/x.onnx.data&ep=webgpu|wasm&iters=100&ref=data/ref_fp32.json&verbose=1&capture=1
+import * as ort from './node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs';
+const q = new URLSearchParams(location.search);
+const log = (...a) => { const s = a.join(' '); document.getElementById('log').textContent += s + '\n'; console.log(s); };
+const rep = { params: Object.fromEntries(q), stages: {} };
+try {
+  ort.env.wasm.wasmPaths = '/node_modules/onnxruntime-web/dist/';
+  ort.env.wasm.numThreads = +(q.get('threads') || 8);
+  if (q.get('verbose')) { ort.env.logLevel = 'verbose'; ort.env.debug = true; }
+  const ep = q.get('ep') || 'webgpu';
+  const t0 = performance.now();
+  const [mbuf, dbuf] = await Promise.all([fetch(q.get('model')).then((r) => r.arrayBuffer()),
+    q.get('data') ? fetch(q.get('data')).then((r) => r.arrayBuffer()) : null]);
+  rep.stages.download_ms = performance.now() - t0;
+  rep.bytes = mbuf.byteLength + (dbuf ? dbuf.byteLength : 0);
+  const so = { executionProviders: [ep], graphOptimizationLevel: q.get('opt') || 'all',
+    logSeverityLevel: q.get('verbose') ? 0 : 3, logVerbosityLevel: 0,
+    enableGraphCapture: !!q.get('capture') };
+  if (dbuf) so.externalData = [{ path: q.get('data').split('/').pop(), data: new Uint8Array(dbuf) }];
+  const t1 = performance.now();
+  const sess = await ort.InferenceSession.create(new Uint8Array(mbuf), so);
+  rep.stages.session_ms = performance.now() - t1;
+  log('session', rep.stages.session_ms.toFixed(0), 'ms');
+  const ref = await (await fetch(q.get('ref') || 'data/ref_fp32.json')).json();
+  const shapes = { global_root_values: [1, 8, 5], has_global_root_values: [1, 8], local_root_values: [1, 8, 4],
+    has_local_root_values: [1, 8], local_poses: [1, 8, 267], has_local_poses: [1, 8], allowed_pred_num_tokens: [1, 11] };
+  const feeds = (inp) => Object.fromEntries(Object.entries(shapes).map(([k, s]) => [k,
+    new ort.Tensor(k.startsWith('has') || k.startsWith('allowed') ? 'int32' : 'float32',
+      k.startsWith('has') || k.startsWith('allowed') ? Int32Array.from(inp[k].flat(9)) : Float32Array.from(inp[k].flat(9)), s)]));
+  rep.cases = [];
+  let first = true;
+  for (const c of ref.cases) for (const [gi, g] of c.gens.entries()) {
+    const f = feeds(g.ort.inputs);
+    const ts = performance.now();
+    const out = await sess.run(f);
+    const dt = performance.now() - ts;
+    if (first) { rep.stages.first_run_ms = dt; first = false; }
+    const tok = Number(out.pred_num_tokens.data[0]);
+    const P = out.pred_global_motions.data;
+    const R = g.ort.pred_global_motions.flat();
+    let maxd = 0, sum = 0, n = 0;
+    if (tok === g.ort.pred_num_tokens) for (let i = 0; i < tok * 4 * 366; i++) { const d = Math.abs(P[i] - R[i]); maxd = Math.max(maxd, d); sum += d; n++; }
+    rep.cases.push({ case: c.name, gen: gi, tokens: tok, ref_tokens: g.ort.pred_num_tokens, raw_maxabs: maxd, raw_meanabs: sum / n, ms: dt });
+    log(c.name, gi, 'tokens', tok, '/', g.ort.pred_num_tokens, 'max|d|', maxd.toExponential(3), dt.toFixed(1), 'ms');
+  }
+  const iters = +(q.get('iters') || 50);
+  const f = feeds(ref.cases[0].gens[0].ort.inputs);
+  for (let i = 0; i < 5; i++) await sess.run(f);
+  const times = [];
+  for (let i = 0; i < iters; i++) { const ts = performance.now(); await sess.run(f); times.push(performance.now() - ts); }
+  times.sort((a, b) => a - b);
+  rep.warm = { iters, median_ms: times[Math.floor(iters / 2)], p95_ms: times[Math.floor(iters * 0.95)], min_ms: times[0] };
+  log('warm', JSON.stringify(rep.warm));
+  if (performance.memory) rep.jsHeapMB = performance.memory.usedJSHeapSize / 2 ** 20;
+} catch (e) { rep.error = String(e && e.stack || e); log('ERROR', rep.error); }
+await fetch('/result', { method: 'POST', body: JSON.stringify(rep) });
+</script>

@@ -1,0 +1,68 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU round-trip latency</title>
+<pre id="log"></pre>
+<script type="module">
+// Floor of one generation's GPU round trip in this browser: readback latency with no work, and the cost per
+// dispatch (tiny kernel, dynamic-offset bind group like the runtime) for 0..1000 dispatches in one pass.
+const QP = new URLSearchParams(location.search);
+const log = (...a) => { const s = a.join(' '); document.getElementById('log').textContent += s + '\n'; console.log(s); };
+const rep = { rows: [] };
+try {
+  const ad = await navigator.gpu.requestAdapter();
+  const dev = await ad.requestDevice({ requiredFeatures: ['timestamp-query'] });
+  const mem = dev.createBuffer({ size: 1 << 20, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+  const pbuf = dev.createBuffer({ size: 1024 * 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const rb = dev.createBuffer({ size: 256, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const bgl = dev.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 1024 } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }] });
+  const pipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bgl] }), compute: { entryPoint: 'main', module: dev.createShaderModule({ code: `
+struct P { d: array<vec4<u32>, 64> };
+@group(0) @binding(0) var<uniform> p: P;
+@group(0) @binding(1) var<storage, read_write> mem: array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) { mem[g.x] = mem[g.x] + p.d[0].x + 1u; }` }) } });
+  const bg = dev.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: pbuf, size: 1024 } }, { binding: 1, resource: { buffer: mem } }] });
+  const inp = new Float32Array(4000);
+  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const modes = (new URLSearchParams(location.search).get('modes') || 'map').split(',');
+  for (const mode of modes) for (const n of [0, 1, 250, 750]) {
+    const w = [];
+    for (let i = 0; i < 80; i++) {
+      const t0 = performance.now();
+      if (!QP.get('nowrite')) dev.queue.writeBuffer(mem, 0, inp);
+      const enc = dev.createCommandEncoder();
+      if (n) {
+        const pass = enc.beginComputePass();
+        pass.setPipeline(pipe);
+        for (let k = 0; k < n; k++) { pass.setBindGroup(0, bg, [(k % 1000) * 1024]); pass.dispatchWorkgroups(1); }
+        pass.end();
+      }
+      if (mode !== 'wd') enc.copyBufferToBuffer(mem, 0, rb, 0, 256);
+      dev.queue.submit([enc.finish()]);
+      if (mode === 'wd') { await dev.queue.onSubmittedWorkDone(); w.push(performance.now() - t0); continue; }
+      if (mode === 'done') { await dev.queue.onSubmittedWorkDone(); await rb.mapAsync(GPUMapMode.READ); }
+      else if (mode === 'race') {
+        const pm = rb.mapAsync(GPUMapMode.READ); let fin = false; pm.then(() => { fin = true; });
+        while (!fin) { await dev.queue.onSubmittedWorkDone(); }
+        await pm;
+      } else if (mode === 'spin') {
+        const pm = rb.mapAsync(GPUMapMode.READ); let fin = false; pm.then(() => { fin = true; });
+        while (!fin) { dev.queue.submit([]); await new Promise((r) => queueMicrotask(r)); await dev.queue.onSubmittedWorkDone(); }
+        await pm;
+      } else await rb.mapAsync(GPUMapMode.READ);
+      rb.unmap();
+      w.push(performance.now() - t0);
+    }
+    const ws = w.slice(10).sort((x, y) => x - y), pc = (p) => +ws[Math.floor(p * (ws.length - 1))].toFixed(2);
+    const row = { mode, dispatches: n, median_ms: pc(0.5), min_ms: pc(0), p10: pc(0.1), p25: pc(0.25), p75: pc(0.75), p90: pc(0.9) };
+    rep.rows.push(row); log(JSON.stringify(row));
+  }
+  // onSubmittedWorkDone floor
+  const w = [];
+  for (let i = 0; i < 50; i++) { const t0 = performance.now(); dev.queue.submit([]); await dev.queue.onSubmittedWorkDone(); w.push(performance.now() - t0); }
+  rep.workDone_ms = med(w); log('onSubmittedWorkDone', med(w).toFixed(3));
+  rep.ua = navigator.userAgent;
+} catch (e) { rep.error = String(e && e.stack || e); log('ERROR', rep.error); }
+await fetch('/result', { method: 'POST', body: JSON.stringify(rep) });
+</script>

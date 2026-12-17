@@ -1,0 +1,17 @@
+{
+  "name": "motionbricks-site",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node check.mjs",
+    "preview": "node preview.mjs",
+    "deploy": "npm run build && cf deploy ./dist"
+  },
+  "devDependencies": {
+    "cf": "1.1.0",
+    "esbuild": "0.28.2"
+  }
+}

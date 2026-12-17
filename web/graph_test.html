@@ -1,0 +1,144 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<title>mbgpu graph test</title>
+<pre id="log"></pre>
+<script type="module">
+// Graph-level test of the custom WebGPU runtime: node-by-node check against ONNX Runtime CPU intermediates
+// (?dbg=walk), then raw-output accuracy on every reference generation, then warm timing and a per-launch GPU profile.
+// ?model=model/soma_f32&ref=data/ref_fp32.json&iters=100&dbg=walk&profile=1
+import { GraphRunner } from './src/runtime.js';
+import { numel, SKINNY } from './src/ops.js';
+const q = new URLSearchParams(location.search);
+const log = (...a) => { const s = a.join(' '); document.getElementById('log').textContent += s + '\n'; console.log(s); };
+const rep = { params: Object.fromEntries(q), stages: {} };
+try {
+  const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  rep.adapter = { vendor: ad.info.vendor, architecture: ad.info.architecture, description: ad.info.description, backend: ad.info.backend, driver: ad.info.driver };
+  const dev = await ad.requestDevice({ requiredFeatures: ['timestamp-query', 'subgroups'].filter((f) => ad.features.has(f)),
+    requiredLimits: { maxStorageBufferBindingSize: ad.limits.maxStorageBufferBindingSize, maxBufferSize: ad.limits.maxBufferSize,
+      maxStorageBuffersPerShaderStage: ad.limits.maxStorageBuffersPerShaderStage } });
+  dev.addEventListener('uncapturederror', (e) => log('GPU error', e.error.message));
+  const base = q.get('model') || 'model/soma_f32';
+  const t0 = performance.now();
+  const [graph, wbin] = await Promise.all([fetch(base + '.json').then((r) => r.json()), fetch(base + '.bin').then((r) => r.arrayBuffer())]);
+  rep.stages.download_ms = performance.now() - t0;
+  rep.weightBytes = wbin.byteLength;
+  if (q.get('skwg')) SKINNY.targetWG = +q.get('skwg');
+  if (q.get('skmt')) SKINNY.maxMT = +q.get('skmt');
+  if (q.get('sk')) Object.assign(SKINNY, JSON.parse(q.get('sk')));
+  const R = new GraphRunner(dev, graph);
+  R.planOpts = { reuse: !q.get('dbg'), loaders: q.get('loaders') !== '0', splitk: q.get('splitk') !== '0' };
+  const t1 = performance.now();
+  await R.init(wbin, { onStage: (k, ms) => { rep.stages[k + '_ms'] = ms; log(k, ms.toFixed(0), 'ms'); } });
+  rep.stages.init_ms = performance.now() - t1;
+  rep.launches = R.launches.length; rep.pipelines = R.numPipelines; rep.arenaMB = R.arenaBytes / 2 ** 20;
+  log('launches', R.launches.length, 'pipelines', R.numPipelines, 'arena MB', rep.arenaMB.toFixed(1));
+  const ref = await (await fetch(q.get('ref') || 'data/ref_fp32.json')).json();
+  const INT = new Set(['has_global_root_values', 'has_local_root_values', 'has_local_poses', 'allowed_pred_num_tokens']);
+  const feeds = (inp) => Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, INT.has(k) ? Int32Array.from(v.flat(9)) : Float32Array.from(v.flat(9))]));
+  // ---- node-by-node check
+  if (q.get('dbg')) {
+    const cname = q.get('dbg');
+    const c = ref.cases.find((x) => x.name === cname);
+    const [idx, bin] = await Promise.all([fetch(`build/dbg_${cname}.json`).then((r) => r.json()), fetch(`build/dbg_${cname}.bin`).then((r) => r.arrayBuffer())]);
+    await R.run(feeds(c.gens[0].ort.inputs));
+    const all = await R.readAll();
+    const bad = []; let checked = 0;
+    const V = graph.values;
+    for (const n of graph.nodes) for (const o of n.o) {
+      const e = idx[V[o].n]; const got = all.get(o);
+      if (!e || !got) continue;
+      checked++;
+      const refA = e[2] === 'f32' ? new Float32Array(bin, e[0], e[1]) : new Int32Array(bin, e[0], e[1]);
+      let maxd = 0, maxr = 0, at = -1;
+      for (let i = 0; i < e[1]; i++) { const d = got[i] === refA[i] ? 0 : Math.abs(got[i] - refA[i]); if (!(d <= maxd)) { maxd = d; at = i; } if (isFinite(refA[i])) maxr = Math.max(maxr, Math.abs(refA[i])); }
+      const tol = e[2] === 'f32' ? 1e-3 * Math.max(1, maxr) : 0;
+      if (!(maxd <= tol)) bad.push({ node: n.name, op: n.op, value: V[o].n, shape: V[o].s, maxd, maxr, at, got: got[at], ref: refA[at] });
+    }
+    rep.dbg = { checked, mismatches: bad.length, first: bad.slice(0, 15) };
+    log('node check:', checked, 'tensors,', bad.length, 'mismatches');
+    bad.slice(0, 15).forEach((b) => log('  ', b.op, b.node, JSON.stringify(b.shape), 'maxd', b.maxd, 'at', b.at, 'got', b.got, 'ref', b.ref));
+  }
+  // ---- raw outputs vs ORT CPU and TensorRT
+  rep.cases = [];
+  for (const c of ref.cases) for (const [gi, g] of c.gens.entries()) {
+    for (const be of ['ort', 'trt']) {
+      const out = await R.run(feeds(g[be].inputs));
+      const tok = out.pred_num_tokens[0];
+      const P = out.pred_global_motions, Rf = g[be].pred_global_motions.flat();
+      let maxd = 0, sum = 0, n = 0, at = -1, vmax = 0; const big = [];
+      if (tok === g[be].pred_num_tokens) for (let i = 0; i < tok * 4 * 366; i++) {
+        const d = Math.abs(P[i] - Rf[i]); if (d > maxd) { maxd = d; at = i; } sum += d; n++;
+        const fr = Math.floor(i / 366);
+        if (fr >= 3 && fr < tok * 4 - 3) vmax = Math.max(vmax, d);
+        if (d > 0.01 && big.length < 12) big.push([fr, i % 366, +P[i].toFixed(4), +Rf[i].toFixed(4)]);
+      }
+      rep.cases.push({ case: c.name, gen: gi, vs: be, tokens: tok, ref_tokens: g[be].pred_num_tokens, raw_maxabs: maxd, raw_meanabs: sum / n, valid_maxabs: vmax, at_frame: Math.floor(at / 366), at_feat: at % 366, big });
+      log(c.name, gi, 'vs', be, 'tokens', tok, '/', g[be].pred_num_tokens, 'max|d|', maxd.toExponential(3), 'valid-frames max', vmax.toExponential(3), 'mean', (sum / n).toExponential(3), 'at', Math.floor(at / 366), at % 366, big.length ? JSON.stringify(big) : '');
+    }
+  }
+  // ---- timing
+  const f = feeds(ref.cases[0].gens[0].ort.inputs);
+  for (let i = 0; i < 10; i++) await R.run(f);
+  const iters = +(q.get('iters') || 100), times = [];
+  for (let i = 0; i < iters; i++) { const ts = performance.now(); await R.run(f); times.push(performance.now() - ts); }
+  times.sort((a, b) => a - b);
+  rep.warm = { iters, median_ms: times[iters >> 1], p95_ms: times[Math.floor(iters * 0.95)], min_ms: times[0], max_ms: times[iters - 1] };
+  log('warm', JSON.stringify(rep.warm));
+  // breakdown: CPU encode, GPU span (timestamps around the pass), wall; and chunked submission
+  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  rep.breakdown = {};
+  for (const chunks of [1, 2, 4, 8]) {
+    const w = [], e = [], g = [];
+    for (let i = 0; i < 60; i++) { const ts = performance.now(); await R.run(f, { span: true, chunks }); w.push(performance.now() - ts); e.push(R.cpuMs.encode); g.push(R.gpuSpanMs); }
+    rep.breakdown['chunks' + chunks] = { wall: med(w), cpu_encode: med(e), gpu_span: med(g) };
+    log('chunks', chunks, JSON.stringify(rep.breakdown['chunks' + chunks]));
+  }
+  if (q.get('ablate')) {
+    // GPU span of launch subsets, each in one pass (realistic back-to-back execution, unlike per-launch profiling)
+    const { SLOT } = await import('./src/ops.js');
+    const qs = dev.createQuerySet({ type: 'timestamp', count: 2 });
+    const qb = dev.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    const qr = dev.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const span = async (sel) => {
+      const enc = dev.createCommandEncoder();
+      const pass = enc.beginComputePass({ timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
+      for (const k of sel) { const L = R.launches[k]; pass.setPipeline(L.pipe); pass.setBindGroup(0, R.bg, [k * SLOT]); pass.dispatchWorkgroups(...L.wg); }
+      pass.end(); enc.resolveQuerySet(qs, 0, 2, qb, 0); enc.copyBufferToBuffer(qb, 0, qr, 0, 16);
+      dev.queue.submit([enc.finish()]); await qr.mapAsync(GPUMapMode.READ);
+      const t = new BigInt64Array(qr.getMappedRange().slice(0)); qr.unmap(); return Number(t[1] - t[0]) / 1e6;
+    };
+    const idx = R.launches.map((_, k) => k);
+    const groups = {
+      all: idx, gemm: idx.filter((k) => R.launches[k].kind === 'gemm'), nongemm: idx.filter((k) => R.launches[k].kind !== 'gemm'),
+      gemm_conv: idx.filter((k) => R.launches[k].kind === 'gemm' && R.launches[k].node.op === 'Conv'),
+      gemm_gemm: idx.filter((k) => R.launches[k].kind === 'gemm' && R.launches[k].node.op === 'Gemm'),
+      gemm_matmul: idx.filter((k) => R.launches[k].kind === 'gemm' && R.launches[k].node.op === 'MatMul'),
+      fused: idx.filter((k) => R.launches[k].kind === 'fused'),
+      attn: idx.filter((k) => R.launches[k].kind === 'attn'),
+      layernorm: idx.filter((k) => !R.launches[k].kind && R.launches[k].node.op === 'LayerNormalization'),
+      other: idx.filter((k) => !R.launches[k].kind && R.launches[k].node.op !== 'LayerNormalization'),
+    };
+    rep.ablate = {};
+    for (const [name, sel] of Object.entries(groups)) {
+      const t = []; for (let i = 0; i < 25; i++) t.push(await span(sel));
+      rep.ablate[name] = { launches: sel.length, span_ms: med(t) };
+      log('ablate', name, sel.length, med(t).toFixed(3), 'ms');
+    }
+  }
+  if (q.get('profile')) {
+    await R.run(f, { profile: true }); await R.run(f, { profile: true });
+    const by = {};
+    R.launches.forEach((L, k) => { const key = L.kind ? `${L.kind}(${L.node ? L.node.op : 'out'})` : L.node.op; by[key] = by[key] || { n: 0, ms: 0 }; by[key].n++; by[key].ms += R.timing.per[k]; });
+    const sumMs = R.timing.per.reduce((a, b) => a + b, 0);
+    rep.profile = { sum_ms: sumMs, span_ms: R.timing.span, byOp: Object.entries(by).sort((a, b) => b[1].ms - a[1].ms) };
+    const all = R.launches.map((L, k) => [R.timing.per[k], L.node ? L.node.op : 'out', L.node ? L.node.name : '', L.wg.join('x'), L.M, L.N, L.K, L.kind || '', L.SK || 0]);
+    rep.profile.all = all;
+    const top = all.slice().sort((a, b) => b[0] - a[0]).slice(0, 25);
+    rep.profile.top = top;
+    log('profile sum', sumMs.toFixed(3), 'ms; span', R.timing.span.toFixed(3), 'ms');
+    rep.profile.byOp.slice(0, 15).forEach(([k, v]) => log('  ', k, v.n, v.ms.toFixed(3), 'ms'));
+  }
+} catch (e) { rep.error = String(e && e.stack || e); log('ERROR', rep.error); }
+await fetch('/result', { method: 'POST', body: JSON.stringify(rep) });
+</script>

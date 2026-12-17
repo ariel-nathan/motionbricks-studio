@@ -1,0 +1,141 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<title>MotionBricks WebGPU end-to-end test</title>
+<pre id="log"></pre>
+<script type="module">
+// End-to-end test: JS encode -> WebGPU graph -> JS decode + endpoint correction, against the Python runtime
+// (TensorRT and ONNX Runtime chains) in data/ref_fp32.json. Also checks each stage in isolation, and times cold load
+// and warm generations. ?model=model/soma_f32&iters=200
+import { MotionBricks, Skeleton, encodeInputs, decodeOutput, correctEndpoints, TX, Q, POSES_PER_TOKEN } from './src/motionbricks.js';
+import { loadModel, requestDevice } from './src/loader.js';
+import { SLOT } from './src/ops.js';
+const q = new URLSearchParams(location.search);
+const log = (...a) => { const s = a.join(' '); document.getElementById('log').textContent += s + '\n'; console.log(s); };
+const rep = { params: Object.fromEntries(q), load: {} };
+const T0 = performance.now();
+try {
+  const { adapter: ad, device: dev } = await requestDevice();
+  rep.adapter = { ...Object.fromEntries(['vendor', 'architecture', 'description', 'device'].map((k) => [k, ad.info[k]])), backend: ad.info.backend, driver: ad.info.driver,
+    subgroupMinSize: ad.info.subgroupMinSize, subgroupMaxSize: ad.info.subgroupMaxSize, features: [...dev.features] };
+  rep.userAgent = navigator.userAgent;
+  dev.addEventListener('uncapturederror', (e) => log('GPU error', e.error.message));
+  rep.load.device_ms = performance.now() - T0;
+  const base = q.get('model') || 'model/soma_f32';
+  const refP = fetch(q.get('ref') || 'data/ref_fp32.json').then((r) => r.json());
+  let t = performance.now();
+  // weights: parallel Range chunks streamed into the mapped GPU buffer (Cache API on), timed inside create()
+  const ld = await loadModel(base, { cache: q.get('cache') !== '0' });
+  const graph = ld.graph;
+  rep.load.json_ms = performance.now() - t; rep.load.weight_bytes = ld.info.bytes;
+  const ref = await refP;
+  const S = ref.skeleton;
+  const skel = new Skeleton(S.names, S.parents, S.reference);
+  t = performance.now();
+  const mb = await MotionBricks.create(dev, graph, ld.weights, skel, { onStage: (k, ms) => { rep.load[k + '_ms'] = ms; } });
+  rep.load.create_ms = performance.now() - t;
+  rep.load.download = { network_MB: ld.info.fromNetwork / 2 ** 20, cache_MB: ld.info.fromCache / 2 ** 20, chunks: ld.info.chunks };
+  const R = mb.runner;
+  rep.gpu_buffers_MB = { weights: R.weightBytes / 2 ** 20, arena: R.arenaBytes / 2 ** 20, activations: R.activationBytes / 2 ** 20,
+    params: R.launches.length * SLOT / 2 ** 20, launches: R.launches.length, pipelines: R.numPipelines };
+  // first generation (includes any lazy driver work)
+  const c0 = ref.cases[0];
+  t = performance.now();
+  await mb.generate(c0.context, c0.gens[0].target, { modelToRuntime: c0.model_to_runtime, allowedTokenCounts: c0.allowed_token_counts });
+  rep.load.first_generation_ms = performance.now() - t;
+  rep.load.total_cold_ms = performance.now() - T0;
+  log('load', JSON.stringify(rep.load));
+
+  // ---- metrics
+  const fkPos = (pose) => skel.fk(pose.map((a) => TX.of(a))).map((w) => w.p);
+  function compare(A, B) {
+    const n = Math.min(A.length, B.length);
+    let pmax = 0, psum = 0, pn = 0, rmax = 0, rsum = 0, rn = 0, wmax = 0;
+    for (let f = 0; f < n; f++) {
+      const pa = fkPos(A[f]), pb = fkPos(B[f]);
+      for (let j = 0; j < pa.length; j++) {
+        const d = Math.hypot(pa[j][0] - pb[j][0], pa[j][1] - pb[j][1], pa[j][2] - pb[j][2]) * 100;
+        pmax = Math.max(pmax, d); psum += d; pn++;
+        const qa = A[f][j].slice(3), qb = B[f][j].slice(3);
+        const ang = Q.angle(qa, qb) * 180 / Math.PI;
+        rmax = Math.max(rmax, ang); rsum += ang; rn++;
+      }
+    }
+    return { frames: [A.length, B.length], pos_cm_max: pmax, pos_cm_mean: psum / pn, rot_deg_max: rmax, rot_deg_mean: rsum / rn };
+  }
+  const maxAbs = (a, b) => { let m = 0; const fb = b.flat(9); for (let i = 0; i < fb.length; i++) m = Math.max(m, Math.abs(a[i] - fb[i])); return m; };
+  const fmt = (o) => Object.entries(o).map(([k, v]) => `${k}=${typeof v === 'number' ? (Math.abs(v) < 1e-3 && v !== 0 ? v.toExponential(2) : v.toFixed(4)) : JSON.stringify(v)}`).join(' ');
+
+  rep.cases = [];
+  for (const c of ref.cases) {
+    const opt = { modelToRuntime: c.model_to_runtime, allowedTokenCounts: c.allowed_token_counts };
+    const m2r = TX.of(c.model_to_runtime);
+    let ctx = c.context;
+    for (const [gi, g] of c.gens.entries()) {
+      const row = { case: c.name, gen: gi };
+      // stage checks on the ORT chain's own inputs (isolate encode and decode from the graph)
+      const ortCtx = gi === 0 ? c.context : c.gens[gi - 1].ort.poses.slice(-4);
+      const enc = encodeInputs(skel, ortCtx, g.target, opt);
+      row.encode_maxabs_vs_ort = Object.fromEntries(Object.entries(enc.inputs).map(([k, v]) => [k, maxAbs(v, g.ort.inputs[k])]));
+      const dec = decodeOutput(skel, Float32Array.from(g.ort.pred_global_motions.flat()), g.ort.pred_num_tokens, enc.alignment, { modelToRuntime: m2r });
+      correctEndpoints(dec.poses, enc.guide[POSES_PER_TOKEN - 1], enc.guide[POSES_PER_TOKEN]);
+      row.decode_only_vs_ort = compare(dec.poses.map((p) => p.map(TX.arr)), g.ort.poses);
+      // full pipeline: own chain (context = our previous output's last 4 poses)
+      const out = await mb.generate(ctx, g.target, opt);
+      row.tokens = out.tokens; row.tokens_trt = g.trt.pred_num_tokens; row.tokens_ort = g.ort.pred_num_tokens;
+      row.vs_ort = compare(out.poses, g.ort.poses);
+      row.vs_trt = compare(out.poses, g.trt.poses);
+      row.contacts_maxabs_vs_ort = maxAbs(out.contacts.flat(), g.ort.contacts);
+      // full pipeline on the ORT chain's context (no chain drift): graph + encode + decode error only
+      const out2 = await mb.generate(ortCtx, g.target, opt);
+      row.same_ctx_vs_ort = compare(out2.poses, g.ort.poses);
+      rep.cases.push(row);
+      log(`${c.name}#${gi} tokens ${out.tokens} (trt ${row.tokens_trt}, ort ${row.tokens_ort})`);
+      log('   encode max|d| vs ort:', fmt(row.encode_maxabs_vs_ort));
+      log('   decode-only vs ort  :', fmt(row.decode_only_vs_ort));
+      log('   same-ctx vs ort     :', fmt(row.same_ctx_vs_ort));
+      log('   chain vs ort        :', fmt(row.vs_ort));
+      log('   chain vs trt        :', fmt(row.vs_trt));
+      ctx = out.poses.slice(-4);
+    }
+  }
+  // ---- warm latency: full generate() (encode + GPU + readback + decode), awaited => GPU synced
+  const iters = +(q.get('iters') || 200);
+  const c1 = ref.cases[1];
+  const opt = { modelToRuntime: c1.model_to_runtime, allowedTokenCounts: c1.allowed_token_counts };
+  for (let i = 0; i < 20; i++) await mb.generate(c1.context, c1.gens[0].target, opt);
+  const tot = [], gpu = [], encd = [], decd = [];
+  for (let i = 0; i < iters; i++) {
+    const o = await mb.generate(c1.context, c1.gens[0].target, opt);
+    tot.push(o.ms.total); gpu.push(o.ms.gpu); encd.push(o.ms.encode); decd.push(o.ms.decode);
+  }
+  const st = (a) => { a = a.slice().sort((x, y) => x - y); return { median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)], min: a[0], max: a[a.length - 1] }; };
+  rep.warm = { iters, case: c1.name, total_ms: st(tot), graph_ms: st(gpu), encode_ms: st(encd), decode_ms: st(decd) };
+  log('warm', JSON.stringify(rep.warm));
+  // GPU-only graph time with the same inputs (no encode/decode), and pipelined throughput (no wait between gens)
+  {
+    const inp = encodeInputs(skel, c1.context, c1.gens[0].target, opt).inputs;
+    const w = [], sp = [];
+    for (let i = 0; i < 100; i++) { const t1 = performance.now(); await R.run(inp, { span: true }); w.push(performance.now() - t1); sp.push(R.gpuSpanMs); }
+    rep.graph_only = { wall_ms: st(w), gpu_span_ms: st(sp) };
+    const n = 50, t1 = performance.now();
+    await Promise.all(Array.from({ length: n }, () => mb.generate(c1.context, c1.gens[0].target, opt)));
+    rep.pipelined = { generations: n, per_generation_ms: (performance.now() - t1) / n };
+    log('graph only', JSON.stringify(rep.graph_only), 'pipelined', JSON.stringify(rep.pipelined));
+  }
+  if (performance.memory) rep.js_heap_MB = { used: performance.memory.usedJSHeapSize / 2 ** 20, total: performance.memory.totalJSHeapSize / 2 ** 20 };
+  // reload with the weights now in the Cache API (same page => same origin); pipelines may also hit the shader cache
+  if (q.get('reload') !== '0') {
+    await ld.info.cached;
+    R.destroy();
+    const t2 = performance.now();
+    const ld2 = await loadModel(base);
+    const mb2 = await MotionBricks.create(dev, ld2.graph, ld2.weights, skel, { onStage: (k, ms) => { rep.reload = rep.reload || {}; rep.reload[k + '_ms'] = ms; } });
+    await mb2.generate(c1.context, c1.gens[0].target, opt);
+    rep.reload.total_ms = performance.now() - t2;
+    rep.reload.download = { network_MB: ld2.info.fromNetwork / 2 ** 20, cache_MB: ld2.info.fromCache / 2 ** 20 };
+    log('reload from cache', JSON.stringify(rep.reload));
+    mb2.runner.destroy();
+  }
+} catch (e) { rep.error = String(e && e.stack || e); log('ERROR', rep.error); }
+await fetch('/result', { method: 'POST', body: JSON.stringify(rep) });
+</script>

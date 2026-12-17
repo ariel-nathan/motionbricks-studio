@@ -1,0 +1,38 @@
+# Runtime, playground and the animation authoring tools.
+/*
+!/.gitignore
+!/.gitattributes
+!/LICENSE
+!/NOTICE
+!/README.md
+!/web/
+!/playground/
+!/studio/
+# Reproducible pose packs, local performances and review output.
+/studio/packs/
+/studio/local/
+/studio/review/
+/studio/site/dist/
+/studio/site/.cloudflare/
+/studio/site/.wrangler/
+/studio/*.blend*
+/studio/*.zip
+/studio/__pycache__/
+
+node_modules/
+__pycache__/
+*.pyc
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+
+# NVIDIA model weights and files converted from them (NVIDIA Open Model Agreement).
+/web/model/
+# Reference outputs and poses made from NVIDIA's evaluation-only sample clips.
+/web/data/
+/playground/data/nvidia_samples/
+# Run output: logs, screenshots, browser profiles.
+/web/build/
+/playground/check/
+/playground/check_log.txt

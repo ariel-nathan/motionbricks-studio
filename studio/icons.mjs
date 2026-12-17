@@ -1,0 +1,40 @@
+const symbols={
+ plus:'M12 5v14M5 12h14',minus:'M5 12h14',close:'m6 6 12 12M6 18 18 6',
+ export:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',import:'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
+ terminal:'M3 5h18v14H3z M7 9l3 3-3 3m6 0h4',
+ agent:'M8 5a4 4 0 0 1 8 0m-4 0v3M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM8 13v2m8-2v2',
+ search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
+ camera:'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+ cube:'m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10',
+ grid:'m12 3 10 6-10 6L2 9Zm-10 10 10 6 10-6M7 6l10 6M7 12l10-6',
+ frame:'M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5M8 8h8v8H8Z',
+ focus:'M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5',
+ bones:'M14 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM4 7l8 2 8-2m-8 2v5l-5 7m5-7 5 7',
+ hand:'M6 12V6a1.5 1.5 0 1 1 3 0v4-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 1 1 3 0v6-4a1.5 1.5 0 0 1 3 0v9a6 6 0 0 1-6 6c-3 0-4.5-1-6-3l-4-6a2 2 0 0 1 3-2l3 3',
+ key:'M12 3l9 9-9 9-9-9zM12 9v6M9 12h6',diamond:'M12 3l9 9-9 9-9-9z',
+ undo:'M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v2',redo:'m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2',
+ reset:'M4 5v6h6M4 11a8 8 0 1 1 1.5 6',
+ mirror:'M12 3v3m0 4v4m0 4v3M8 5v14H2ZM16 5v14h6Z',
+ repeat:'M17 2l4 4-4 4m4-4H7a4 4 0 0 0-4 4v2m4 10-4-4 4-4m-4 4h14a4 4 0 0 0 4-4v-2',
+ back:'m14 6-6 6 6 6',down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',up:'m6 15 6-6 6 6',
+ previous:'M6 5v14m12-13-9 6 9 6Z',next:'M18 5v14M6 6l9 6-9 6Z',
+ play:'M6 4v16l13-8Z',pause:'M6 5h4v14H6zm8 0h4v14h-4z',
+ spark:'m10 3 2.2 6.8L19 12l-6.8 2.2L10 21l-2.2-6.8L1 12l6.8-2.2ZM19 2v6m-3-3h6',
+ stack:'m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
+ run:'M18 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM5 10l4-4 5 2 2 4h5m-7-4-4 6 5 2-1 6M10 14l-3 4H2',
+ settings:'M3 7h11m4 0h3M3 17h3m4 0h11M14 4h4v6h-4zM6 14h4v6H6Z',
+ copy:'M8 8h12v13H8ZM4 16V3h12',check:'m4 12 5 5 11-11',
+ library:'M4 4v16M9 4v16M14 5l5 15',link:'M6 18 18 6M8 6h10v10',
+ save:'M5 3h14v18l-7-5-7 5Z',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l4 2',
+ keys:'M2 5h20v14H2ZM6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8',
+ cut:'M4 5v14M20 5v14M8 12h8M8 9l-3 3 3 3m8-6 3 3-3 3',
+ compose:'M3 5h10v5H3Zm8 9h10v5H11Zm2-7h5v4M6 13v4h5',
+ move:'M2 12h20M12 2v20M2 12l3-3m-3 3 3 3m17-3-3-3m3 3-3 3M12 2 9 5m3-3 3 3M12 22l-3-3m3 3 3-3',
+ pose:'M14 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm-2 5L5 7m7 2 4 1 4-5M12 9l-2 5-6 5m6-5 6 1 3 6',
+ edit:'m4 15 12-12 5 5L9 20l-6 1Zm10-10 5 5',
+ clear:'M3 6h18M5 6l1 15h12l1-15M9 6V3h6v3M10 10v7m4-7v7'
+}
+export const icon=(name,size=17)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(['play','pause'].includes(name)?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+symbols[name]+'"/></svg>'
+export function decorate(root=document){
+ for(const el of root.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon,el.dataset.size||17)
+}

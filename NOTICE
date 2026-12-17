@@ -1,0 +1,33 @@
+MotionBricks Studio
+Copyright 2026 MotionBricks Studio contributors
+https://github.com/ariel-nathan/motionbricks-studio
+
+MotionBricks Studio is an independent browser editor and WebGPU port.
+
+NVIDIA MotionBricks
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+https://github.com/NVlabs/motionbricks/tree/54fc563aeaaf819a753d72cc9fdc6713989cdd43
+
+Under the Apache License, Version 2.0, Studio adapts portions of the NVIDIA
+Python and Warp implementation to JavaScript. The changes include the SOMA
+pose pipeline and WebGPU interface in web/src/motionbricks.js and the
+asynchronous controller, pose math, movement and smart primitives in
+playground/src/{character,kin,movement,primitives}.js.
+
+playground/data/soma_skeleton.json contains the hierarchy and reference
+transforms exported to JSON from NVIDIA's SOMA minimal rig. The source
+asset is motionbricks/assets/human/soma_base_skel_minimal_no_root.usd,
+adapted by NVIDIA from SOMA Retargeter. See the NVIDIA Rig Assets section
+of the upstream license for the rig's Apache 2.0 terms.
+https://github.com/NVlabs/motionbricks/blob/54fc563aeaaf819a753d72cc9fdc6713989cdd43/LICENSE
+https://github.com/NVIDIA/soma-retargeter
+
+The optional pretrained models and NVIDIA sample motion files have their own
+terms and are excluded from this distribution. Third-party dependencies
+retain their own licenses. The static editor bundle includes Three.js and
+Zod, with their license texts in licenses.txt.
+
+GitHub and the Invertocat logo (studio/github.svg) are trademarks of
+GitHub, Inc. The mark links to this project's source on GitHub and is
+excluded from the project's Apache license.
+https://brand.github.com/foundations/logo

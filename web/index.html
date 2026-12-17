@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>MotionBricks on WebGPU</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; color: #1d232b; background: #f6f7f9; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  button, select { font: inherit; padding: 4px 10px; }
+  #wrap { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  canvas { background: #fff; border: 1px solid #d5d9e0; border-radius: 4px; }
+  #side { min-width: 420px; flex: 1; }
+  table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid #e3e6ea; padding: 3px 8px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  pre { background: #fff; border: 1px solid #d5d9e0; border-radius: 4px; padding: 8px; font-size: 12px; white-space: pre-wrap; }
+  .legend span { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; border-radius: 2px; }
+  progress { width: 220px; }
+</style>
+<h1>MotionBricks (SOMA) generating motion on WebGPU</h1>
+<div class="bar">
+  <label>weights <select id="model"><option value="model/soma_f16">FP16 (363 MB)</option><option value="model/soma_f32">FP32 (722 MB)</option></select></label>
+  <button id="load">Load model</button>
+  <progress id="prog" value="0" max="1"></progress>
+  <span id="status">not loaded</span>
+</div>
+<div class="bar">
+  <label>case <select id="case"></select></label>
+  <button id="gen" disabled>Generate + play</button>
+  <button id="tests" disabled>Run test cases</button>
+  <button id="bench" disabled>Benchmark (100 generations)</button>
+  <span class="legend"><span style="background:#9aa3ae"></span>context<span style="background:#2f6fde"></span>generated<span style="background:#e07b1f"></span>target</span>
+</div>
+<div id="wrap">
+  <canvas id="cv" width="640" height="520"></canvas>
+  <div id="side">
+    <pre id="stats">Load the model, then generate. Test cases compare this page's chained generations with the TensorRT
+reference of the Python runtime (data/ref_fp32.json).</pre>
+    <table id="tbl"></table>
+  </div>
+</div>
+<script type="module">
+import { MotionBricks, Skeleton, TX, Q } from './src/motionbricks.js';
+import { loadModel, requestDevice } from './src/loader.js';
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+let device, adapter, mb, ref, skel, clip = null;
+const status = (s) => { $('status').textContent = s; };
+
+// ---------------------------------------------------------------- reference data (skeleton, test cases)
+ref = await (await fetch('data/ref_fp32.json')).json();
+skel = new Skeleton(ref.skeleton.names, ref.skeleton.parents, ref.skeleton.reference);
+ref.cases.forEach((c, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${c.name} (${c.gens.length} gen)`; $('case').append(o); });
+if (qs.get('model')) $('model').value = qs.get('model');
+
+async function load() {
+  $('load').disabled = true;
+  try {
+    if (!device) ({ adapter, device } = await requestDevice());
+    mb?.runner.destroy();
+    const t0 = performance.now();
+    status('downloading...');
+    const ld = await loadModel($('model').value, { onProgress: (d, n) => { $('prog').value = d / n; status(`downloading ${(d / 2 ** 20).toFixed(0)} / ${(n / 2 ** 20).toFixed(0)} MB`); } });
+    const st = {};
+    mb = await MotionBricks.create(device, ld.graph, ld.weights, skel, { onStage: (k, ms) => { st[k] = ms; if (k === 'upload') status('compiling shaders...'); } });
+    const c = ref.cases[0];
+    await mb.generate(c.context, c.gens[0].target, { modelToRuntime: c.model_to_runtime, allowedTokenCounts: c.allowed_token_counts });
+    const ms = performance.now() - t0;
+    const R = mb.runner;
+    status(`ready in ${(ms / 1000).toFixed(2)} s`);
+    $('stats').textContent = `adapter: ${adapter.info.vendor} ${adapter.info.architecture} ${adapter.info.description || ''} (${adapter.info.backend || ''})
+features: ${[...device.features].join(', ')}
+load: ${(ms / 1000).toFixed(2)} s  (weights ${(ld.info.fromNetwork / 2 ** 20).toFixed(0)} MB network + ${(ld.info.fromCache / 2 ** 20).toFixed(0)} MB Cache API, upload ${st.upload.toFixed(0)} ms, shaders ${st.pipelines.toFixed(0)} ms)
+GPU memory: weights ${(R.weightBytes / 2 ** 20).toFixed(0)} MB, activations ${(R.arenaBytes / 2 ** 20).toFixed(1)} MB; ${R.launches.length} dispatches, ${R.numPipelines} pipelines per generation`;
+    ['gen', 'tests', 'bench'].forEach((b) => { $(b).disabled = false; });
+  } catch (e) { status('error: ' + e.message); console.error(e); }
+  $('load').disabled = false;
+}
+
+// ---------------------------------------------------------------- generation and comparison
+const fkPos = (pose) => skel.fk(pose.map((a) => TX.of(a))).map((w) => w.p);
+function compare(A, B) {
+  const n = Math.min(A.length, B.length);
+  let pmax = 0, psum = 0, pn = 0, rmax = 0, rsum = 0;
+  for (let f = 0; f < n; f++) {
+    const pa = fkPos(A[f]), pb = fkPos(B[f]);
+    for (let j = 0; j < pa.length; j++) {
+      const d = Math.hypot(pa[j][0] - pb[j][0], pa[j][1] - pb[j][1], pa[j][2] - pb[j][2]) * 100;
+      const r = Q.angle(A[f][j].slice(3), B[f][j].slice(3)) * 180 / Math.PI;
+      pmax = Math.max(pmax, d); psum += d; rmax = Math.max(rmax, r); rsum += r; pn++;
+    }
+  }
+  return { pmax, pmean: psum / pn, rmax, rmean: rsum / pn, frames: n, sameLength: A.length === B.length };
+}
+async function runCase(c) {
+  const opt = { modelToRuntime: c.model_to_runtime, allowedTokenCounts: c.allowed_token_counts };
+  let ctx = c.context; const rows = [], frames = [...c.context.map((p) => ({ pose: p, kind: 'ctx' }))];
+  for (const [gi, g] of c.gens.entries()) {
+    const out = await mb.generate(ctx, g.target, opt);
+    rows.push({ name: `${c.name} #${gi}`, tokens: out.tokens, refTokens: g.trt.pred_num_tokens, ms: out.ms.total, trt: compare(out.poses, g.trt.poses), ort: compare(out.poses, g.ort.poses) });
+    out.poses.forEach((p) => frames.push({ pose: p, kind: 'gen', target: g.target[0] }));
+    ctx = out.poses.slice(-4);
+  }
+  return { rows, frames, m2r: c.model_to_runtime };
+}
+function showRows(rows) {
+  const f = (x, d = 3) => x.toFixed(d);
+  $('tbl').innerHTML = `<tr><th>generation</th><th>tokens (ref)</th><th>ms</th><th>pos max cm</th><th>pos mean cm</th><th>rot max &deg;</th><th>rot mean &deg;</th><th>vs ORT pos max cm</th></tr>` +
+    rows.map((r) => `<tr><td>${r.name}</td><td>${r.tokens} (${r.refTokens})</td><td>${f(r.ms, 1)}</td><td>${f(r.trt.pmax)}</td><td>${f(r.trt.pmean, 4)}</td><td>${f(r.trt.rmax)}</td><td>${f(r.trt.rmean, 4)}</td><td>${f(r.ort.pmax, 4)}</td></tr>`).join('') +
+    `<tr><td colspan="8" style="text-align:left;color:#667">errors vs the TensorRT FP32 reference (Python runtime), positions after FK of all 77 joints</td></tr>`;
+}
+async function generate() {
+  const c = ref.cases[+$('case').value];
+  const r = await runCase(c);
+  showRows(r.rows);
+  play(r);
+  return r;
+}
+async function tests() {
+  const all = [];
+  let last = null;
+  for (const c of ref.cases) { const r = await runCase(c); all.push(...r.rows); last = r; showRows(all); }
+  play(last);
+  return all;
+}
+async function bench(n = 100) {
+  const c = ref.cases[1], opt = { modelToRuntime: c.model_to_runtime, allowedTokenCounts: c.allowed_token_counts };
+  for (let i = 0; i < 10; i++) await mb.generate(c.context, c.gens[0].target, opt);
+  const t = [];
+  for (let i = 0; i < n; i++) { const o = await mb.generate(c.context, c.gens[0].target, opt); t.push(o.ms); }
+  const st = (k) => { const a = t.map((x) => x[k]).sort((x, y) => x - y); return { median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)] }; };
+  const res = { n, total: st('total'), gpu: st('gpu'), encode: st('encode'), decode: st('decode') };
+  $('stats').textContent += `\nbenchmark (${n} generations of ${c.name}, awaited one by one):
+  total ${res.total.median.toFixed(2)} ms median, ${res.total.p95.toFixed(2)} ms p95
+  graph+readback ${res.gpu.median.toFixed(2)} ms, encode ${res.encode.median.toFixed(3)} ms, decode ${res.decode.median.toFixed(2)} ms`;
+  return res;
+}
+
+// ---------------------------------------------------------------- stick figure (canvas 2D, orthographic orbit camera)
+const cv = $('cv'), g2 = cv.getContext('2d');
+function play(r) {
+  const m2r = TX.of(r.m2r);
+  const up = Q.rot(m2r.q, [0, 1, 0]);
+  const world = r.frames.map((f) => fkPos(f.pose));
+  const tgt = r.frames.filter((f) => f.target).map((f) => fkPos(f.target));
+  const pts = world.flat();
+  const ctr = [0, 1, 2].map((k) => pts.reduce((s, p) => s + p[k], 0) / pts.length);
+  let ext = 0; for (const p of pts) ext = Math.max(ext, Math.hypot(p[0] - ctr[0], p[1] - ctr[1], p[2] - ctr[2]));
+  const dotU = (p) => p[0] * up[0] + p[1] * up[1] + p[2] * up[2];
+  const gh = Math.min(...pts.map(dotU)), lift = dotU(ctr) - gh;
+  const ground = ctr.map((x, k) => x - up[k] * lift);
+  clip = { frames: r.frames, world, tgt, up, ctr, ground, scale: 0.42 * Math.min(cv.width, cv.height) / Math.max(ext, 0.5), t0: performance.now() };
+}
+function cam(yaw, up) {
+  // orthonormal camera basis: up, and two horizontal axes rotated by yaw
+  const a = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
+  const d = a[0] * up[0] + a[1] * up[1] + a[2] * up[2];
+  let h1 = [a[0] - d * up[0], a[1] - d * up[1], a[2] - d * up[2]]; const l = Math.hypot(...h1); h1 = h1.map((x) => x / l);
+  const h2 = [up[1] * h1[2] - up[2] * h1[1], up[2] * h1[0] - up[0] * h1[2], up[0] * h1[1] - up[1] * h1[0]];
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const right = h1.map((x, i) => c * x + s * h2[i]), depth = h1.map((x, i) => -s * x + c * h2[i]);
+  return { right, depth, up };
+}
+function draw() {
+  requestAnimationFrame(draw);
+  g2.clearRect(0, 0, cv.width, cv.height);
+  if (!clip) return;
+  const t = (performance.now() - clip.t0) / 1000;
+  const n = clip.frames.length, fi = Math.floor(t * 30) % (n + 20); // 30 fps, short hold at the end
+  const f = Math.min(fi, n - 1);
+  const C = cam(0.6 + 0.15 * t, clip.up);
+  const proj = (p) => { const v = [p[0] - clip.ctr[0], p[1] - clip.ctr[1], p[2] - clip.ctr[2]];
+    const dot = (a) => a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+    return [cv.width / 2 + dot(C.right) * clip.scale, cv.height * 0.55 - dot(C.up) * clip.scale]; };
+  // ground grid
+  g2.strokeStyle = '#eef0f3'; g2.lineWidth = 1;
+  for (let i = -5; i <= 5; i++) for (const [a, b] of [[C.right, C.depth], [C.depth, C.right]]) {
+    const g = (u, w) => proj([0, 1, 2].map((k) => clip.ground[k] + a[k] * u + b[k] * w));
+    const p0 = g(i * 0.5, -2.5), p1 = g(i * 0.5, 2.5); g2.beginPath(); g2.moveTo(...p0); g2.lineTo(...p1); g2.stroke();
+  }
+  const bones = (P, color, w) => {
+    g2.strokeStyle = color; g2.lineWidth = w; g2.beginPath();
+    for (let j = 1; j < P.length; j++) { const a = proj(P[skel.parents[j]]), b = proj(P[j]); g2.moveTo(...a); g2.lineTo(...b); }
+    g2.stroke();
+  };
+  if (clip.tgt.length) bones(clip.tgt[Math.min(clip.tgt.length - 1, Math.max(0, f - 4))] ?? clip.tgt[0], 'rgba(224,123,31,0.55)', 2);
+  const kind = clip.frames[f].kind;
+  bones(clip.world[f], kind === 'ctx' ? '#9aa3ae' : '#2f6fde', 3);
+  g2.fillStyle = '#556'; g2.font = '12px system-ui';
+  g2.fillText(`frame ${f + 1}/${n} (${kind === 'ctx' ? 'context' : 'generated'})`, 10, 18);
+}
+requestAnimationFrame(draw);
+
+$('load').onclick = load;
+$('gen').onclick = () => generate().catch((e) => status('error: ' + e.message));
+$('tests').onclick = () => tests().catch((e) => status('error: ' + e.message));
+$('bench').onclick = () => bench().catch((e) => status('error: ' + e.message));
+
+// ?autotest=1: load, run the test cases and the benchmark, then post a JSON summary (used by run.mjs)
+if (qs.get('autotest')) {
+  const rep = {};
+  try {
+    const t0 = performance.now();
+    await load();
+    rep.load_ms = performance.now() - t0;
+    rep.status = $('status').textContent;
+    rep.rows = (await tests()).map((r) => ({ name: r.name, tokens: r.tokens, refTokens: r.refTokens, ms: r.ms, trt: r.trt, ort: r.ort }));
+    rep.bench = await bench(+(qs.get('n') || 100));
+    rep.stats = $('stats').textContent;
+    rep.userAgent = navigator.userAgent;
+  } catch (e) { rep.error = String(e && e.stack || e); }
+  await fetch('/result', { method: 'POST', body: JSON.stringify(rep) });
+}
+</script>
+</html>

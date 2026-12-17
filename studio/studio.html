@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#141518">
+<title>MotionBricks Studio</title>
+<link rel="icon" href="/studio/logo.svg">
+<link rel="stylesheet" href="/studio/studio.css">
+<script type="importmap">{"imports":{"three":"/playground/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<header>
+ <div class="brand"><img src="/studio/logo.svg" width="33" height="28" alt=""><strong>MotionBricks</strong><span>Studio</span></div>
+ <div class="headtools">
+  <button class="square" id="undo" title="Undo (Ctrl Z)" aria-label="Undo" disabled data-icon="undo"></button>
+  <button class="square" id="redo" title="Redo (Ctrl Shift Z)" aria-label="Redo" disabled data-icon="redo"></button>
+ </div>
+ <div class="spacer"></div>
+ <a id="source" class="quiet" href="https://github.com/ariel-nathan/motionbricks-studio" target="_blank" rel="noopener noreferrer" title="View source on GitHub" aria-label="GitHub source code"><img src="/studio/github.svg" width="18" alt=""><span>GitHub</span></a>
+ <button class="quiet" id="agents" title="Connect an MCP agent" aria-label="Agents"><i data-icon="terminal"></i><span>Agents</span><b id="indicator"></b></button>
+ <div class="divider"></div>
+ <button id="import" class="quiet" aria-label="Import" title="Import motions"><i data-icon="import"></i><span>Import</span></button>
+ <input type="file" id="file" hidden accept=".zip,.json,.glb,.bvh" multiple>
+ <button class="primary" id="export"><i data-icon="export"></i>Export</button>
+</header>
+<main>
+ <div class="scrim" id="scrim" hidden></div>
+ <nav id="catalog" aria-label="Motion library">
+  <div class="panelhead"><h2>Library</h2><span id="total" class="count"></span><div class="spacer"></div>
+   <button class="square new" id="create" data-icon="plus" aria-label="Create motion" title="Create motion"></button>
+   <button class="square mobile" id="closeCatalog" data-icon="close" aria-label="Close library"></button>
+  </div>
+  <div class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="Search motions" aria-label="Search motions" autocomplete="off"><kbd>/</kbd></div>
+  <div class="filters"><button id="all" aria-pressed="true">All motions</button><button id="saved" aria-pressed="false">Saved<span id="savedCount"></span></button></div>
+  <div id="library"></div>
+  <div class="navfoot"><button class="quiet" id="shortcuts"><i data-icon="keys"></i>Shortcuts</button><a id="playground" href="/playground/?scenario=p2p&amp;debug=0" target="_blank" rel="noopener">Playground<i data-icon="link" data-size="14"></i></a></div>
+ </nav>
+ <section class="editor" aria-label="Motion editor">
+  <div class="stage" id="stageBox">
+   <canvas id="stage" aria-label="Drag to orbit, shift-drag to pan, scroll to zoom. Select a joint to pose it."></canvas>
+   <div class="title">
+    <div><h1 id="title">MotionBricks</h1><span id="modified" title="Unsaved edits" hidden></span></div><div id="detail"></div>
+   </div>
+   <div class="views">
+    <label class="camera"><i data-icon="cube"></i><select id="view" aria-label="View angle"><option value="perspective">Perspective</option><option value="front">Front</option><option value="side">Side</option><option value="back">Back</option></select><i data-icon="down" data-size="13"></i></label>
+    <button id="wide" class="square" data-icon="focus" title="Focus mode (F)" aria-label="Focus mode" aria-pressed="false"></button>
+   </div>
+   <div class="bottomtools">
+    <button class="square mobile" id="openLibrary" data-icon="library" aria-label="Open library"></button>
+    <div class="viewtools">
+     <button class="square" id="grid" aria-label="Floor grid" aria-pressed="true" title="Floor grid (G)" data-icon="grid" data-size="19"></button>
+     <button class="square" id="bones" aria-label="Skeleton" aria-pressed="false" title="Skeleton (B)" data-icon="bones" data-size="19"></button>
+     <button class="square" id="hand" aria-label="Inspect hands" aria-pressed="false" title="Inspect hands (H)" data-icon="hand"></button>
+     <span class="divider"></span>
+     <button class="square" id="frameView" aria-label="Reset camera" title="Reset camera (R)" data-icon="frame"></button>
+     <button class="square" id="capture" aria-label="Save PNG" title="Save a PNG of the viewport" data-icon="camera"></button>
+    </div>
+    <button class="square mobile" id="openInspector" data-icon="settings" aria-label="Open inspector"></button>
+   </div>
+   <div id="status" role="status" hidden></div>
+   <div id="busy" hidden><span></span><progress max="1"></progress></div>
+   <div id="failure" hidden role="alert"></div>
+  </div>
+  <div class="timeline">
+   <div class="transport">
+    <button class="square" id="previous" data-icon="previous" title="Previous frame (←)" aria-label="Previous frame"></button>
+    <button class="square" id="play" data-icon="play" data-size="18" title="Play or pause (Space)" aria-label="Play"></button>
+    <button class="square" id="next" data-icon="next" title="Next frame (→)" aria-label="Next frame"></button>
+    <button class="square" id="repeat" data-icon="repeat" title="Repeat playback (L)" aria-label="Repeat playback" aria-pressed="true"></button>
+    <div class="timecode"><output id="now">00</output><span>/</span><span id="end">34</span><span>f</span></div>
+    <div class="spacer"></div>
+    <button class="quiet" id="key" title="Add or remove a pose key (K)"><i data-icon="key"></i><span>Add key</span></button>
+    <div class="divider"></div>
+    <span class="rate">30 fps</span>
+    <select aria-label="Preview speed" id="rate" title="Preview playback speed"><option value=".1">0.1×</option><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+   </div>
+   <div id="rail">
+    <canvas id="strip"></canvas><div id="cursor"></div>
+    <input id="timeline" type="range" min="0" max="34" value="0" step="1" aria-label="Frame">
+    <div id="markers"></div>
+   </div>
+  </div>
+ </section>
+ <aside id="inspector" aria-label="Inspector">
+  <div class="panelhead"><h2>Inspector</h2><div class="spacer"></div><button class="square" id="reset" data-icon="reset" aria-label="Reset edits" title="Reset edits" disabled></button><button class="square mobile" id="closeInspector" data-icon="close" aria-label="Close inspector"></button></div>
+  <div class="tabs"><button id="motionTab" aria-pressed="true">Motion</button><button id="poseTab" aria-pressed="false">Pose</button></div>
+  <div class="controls">
+   <div id="motion">
+    <section><h3>Adjust</h3>
+     <div id="sliders"></div>
+     <div id="extend" hidden><label class="field">Duration in seconds<input id="length" type="number" min="0.1" max="20" step="0.1" value="2"></label><button id="extendLabel" class="outlined">Animate pose</button></div>
+     <div class="switches">
+      <button class="toggle" id="mirror" role="switch" aria-checked="false"><i data-icon="mirror"></i>Mirror<b></b></button>
+      <button class="toggle" id="loop" role="switch" aria-checked="true"><i data-icon="repeat"></i>Loop<b></b></button>
+     </div>
+    </section>
+    <section id="trimBox"><h3>Frame range</h3>
+     <div class="trim"><label>In<input type="number" id="startFrame" value="0" min="0" aria-label="First frame"></label><label>Out<input type="number" id="endFrame" value="34" min="0" aria-label="Last frame"></label></div>
+     <div class="subtle" id="duration"></div>
+    </section>
+    <section id="newTools"><h3>Create</h3>
+     <button id="transition" class="action"><i data-icon="spark"></i>Generate transition<i data-icon="right"></i></button>
+     <button id="gait" class="action"><i data-icon="run"></i>Generate gait<i data-icon="right"></i></button>
+     <button id="sequence" class="action"><i data-icon="compose"></i>Combine motions<i data-icon="right"></i></button>
+    </section>
+   </div>
+   <div id="pose" hidden>
+    <section>
+     <h3>Joint</h3>
+     <select id="joint" aria-label="Selected joint"></select>
+     <p class="note">Select a joint, then drag its handle or adjust the angles below.</p>
+     <div id="rotations"></div>
+     <button id="resetJoint" class="quiet"><i data-icon="reset"></i>Clear joint edit</button>
+    </section>
+    <section><h3>Root position</h3><div id="root"></div></section>
+    <section><h3>Pose keys</h3><div id="keyList"></div></section>
+   </div>
+  </div>
+  <div class="savebar"><button class="outlined" id="save"><i data-icon="save"></i>Save as</button></div>
+ </aside>
+</main>
+<dialog id="panel" aria-labelledby="dialogTitle">
+ <div class="panelhead"><h2 id="dialogTitle"></h2><div class="spacer"></div><button class="square" id="close" data-icon="close" aria-label="Close dialog"></button></div>
+ <form id="form"><div id="contents"></div><div role="alert" id="message" hidden></div><div id="actions"></div></form>
+</dialog>
+<script type="module" src="/studio/studio.mjs"></script>
+</body></html>

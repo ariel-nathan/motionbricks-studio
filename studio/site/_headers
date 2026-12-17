@@ -1,0 +1,19 @@
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Cross-Origin-Resource-Policy: same-origin
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/
+  Cache-Control: public, no-cache, no-transform
+
+/index.html
+  Cache-Control: public, no-cache, no-transform
+
+/studio.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/studio.css
+  Cache-Control: public, max-age=0, must-revalidate

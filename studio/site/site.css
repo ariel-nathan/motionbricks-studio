@@ -1,0 +1,8 @@
+#storage{color:var(--muted);font-size:12px;cursor:help;padding:0 6px;white-space:nowrap}
+#chooseModel{margin-top:12px}
+#plan{background:#121317;color:var(--text);border:1px solid var(--border);border-radius:7px;resize:vertical;font:12px/1.4 var(--mono);padding:10px;width:100%}
+#plan:focus{outline:1px solid var(--accent)}
+#contents .planButtons{display:flex;align-items:center;gap:10px;margin:14px 0}
+#contents .planButtons button{padding:5px 7px;white-space:normal}
+noscript{position:fixed;inset:0;display:grid;place-items:center;z-index:100;background:var(--base);padding:24px}
+@media(max-width:380px){#contents .planButtons button{font-size:12px}}

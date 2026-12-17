@@ -1,0 +1,12 @@
+{
+  "name": "web",
+  "version": "1.0.0",
+  "description": "MotionBricks SOMA runtime and WebGPU benchmarks",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "dependencies": {
+    "onnxruntime-web": "^1.31.1",
+    "puppeteer-core": "^26.2.0"
+  }
+}

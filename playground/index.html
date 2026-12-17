@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>MotionBricks playground</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{ "imports": { "three": "./node_modules/three/build/three.module.js" } }</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 13px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; color: #1d2733; background: #eef1f5; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { position: fixed; background: rgba(255, 255, 255, 0.88); border-radius: 8px; padding: 10px 12px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); }
+  #top { left: 12px; top: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; max-width: 620px; }
+  #top b { font-weight: 600; margin-right: 4px; }
+  select, button, input { font: inherit; }
+  button { border: 1px solid #c3cad3; background: #fff; border-radius: 5px; padding: 3px 9px; cursor: pointer; }
+  button:hover { background: #f3f5f8; }
+  #state { left: 12px; bottom: 12px; }
+  #help { right: 12px; bottom: 12px; color: #4a5766; max-width: 330px; }
+  #help kbd { background: #eef1f5; border: 1px solid #c9d0d8; border-radius: 3px; padding: 0 4px; font-size: 12px; }
+  #dbg { right: 12px; top: 12px; width: 410px; }
+  #dbg table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  #dbg td { padding: 1px 4px; vertical-align: top; }
+  #dbg td:first-child { color: #5b6878; white-space: nowrap; }
+  #legend span { display: inline-block; width: 10px; height: 3px; margin: 0 4px 2px 8px; vertical-align: middle; }
+  #p2p { left: 12px; top: 64px; display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; width: 400px; }
+  [hidden] { display: none !important; }
+  #p2p select#lib { width: 100%; }
+  #status { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); font-size: 15px; color: #39475a; }
+  #status:empty { display: none; }
+  #src { color: #6b7786; font-size: 11px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top" class="panel">
+  <b>MotionBricks playground</b>
+  <select id="scenario" title="scenario"></select>
+  <select id="mode" title="locomotion mode (1-9)"></select>
+  <button id="reset" title="R">Reset</button>
+  <label><input type="checkbox" id="debug"> debug (G)</label>
+</div>
+<div id="p2p" class="panel" hidden>
+  <span>pose</span><select id="lib"></select>
+  <span>distance</span><span><input id="dist" type="number" value="2" step="0.25" style="width:5em"> m ahead of the last pose</span>
+  <span>turn</span><span><input id="turn" type="number" value="0" step="15" style="width:5em"> deg</span>
+  <span>poses used</span><select id="nposes"><option>4</option><option>1</option></select>
+  <span></span><span><button id="addpose">Add</button> <button id="clearposes">Clear</button> <button id="gopose">Generate through</button></span>
+</div>
+<div id="dbg" class="panel" hidden>
+  <table id="dbgrows"></table>
+  <div id="blend" style="margin-top:4px;color:#3b4a5a"></div>
+  <div id="legend" style="margin-top:6px;color:#5b6878">
+    <span style="background:#8e44ad"></span>context <span style="background:#e67e22"></span>target
+    <span style="background:#27ae60"></span>blend <span style="background:#2c7be5"></span>root path
+    <span style="background:#16a085"></span>probe <span style="background:#e74c3c"></span>contact
+  </div>
+  <div id="src"></div>
+</div>
+<div id="state" class="panel"></div>
+<div id="help" class="panel">
+  <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &middot; <kbd>Shift</kbd> run &middot; <kbd>C</kbd> crouch &middot; <kbd>Q</kbd>/<kbd>E</kbd> or drag: turn camera (facing in Strafing/Crouching) &middot;
+  <kbd>F</kbd> interact (stand up) &middot; <kbd>1</kbd>-<kbd>9</kbd> mode &middot; <kbd>R</kbd> reset &middot; <kbd>G</kbd> debug.
+  Gamepad: left stick move, right stick camera, RT run, A interact, B crouch, Y next mode.
+</div>
+<div id="status">loading...</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
