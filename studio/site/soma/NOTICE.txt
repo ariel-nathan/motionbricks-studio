@@ -1,0 +1,17 @@
+NVIDIA MotionBricks SOMA (MotionBricks-SOMA-RP-v1)
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+Licensed by NVIDIA Corporation under the NVIDIA Open Model Agreement.
+A copy of the agreement accompanies this model in LICENSE.txt.
+https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/
+
+Model and license source
+https://github.com/NVlabs/motionbricks/tree/54fc563aeaaf819a753d72cc9fdc6713989cdd43/motionbricks/assets/onnx
+Model card
+https://huggingface.co/nvidia/MotionBricks/blob/main/soma/README.md
+
+MotionBricks Studio converted NVIDIA's mmm_v6_soma_fp32.onnx for single-batch
+WebGPU inference. The conversion folds constants and packs matrix weights
+as FP16. The website distributes the graph and losslessly compressed weight
+parts. Model files are governed separately from Studio's Apache-2.0 code.
+No NVIDIA sample motion data is included.

@@ -86,7 +86,7 @@ export function panels(ctx){
   actions.append(button('Cancel',close),confirm)
   $('form').onsubmit=async e=>{
    e.preventDefault()
-   if(locked)return
+   if(locked||confirm.disabled)return
    locked=true;issue()
    $('close').disabled=confirm.disabled=true
    confirm.textContent='Working…'

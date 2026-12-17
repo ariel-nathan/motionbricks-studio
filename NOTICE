@@ -22,10 +22,12 @@ of the upstream license for the rig's Apache 2.0 terms.
 https://github.com/NVlabs/motionbricks/blob/54fc563aeaaf819a753d72cc9fdc6713989cdd43/LICENSE
 https://github.com/NVIDIA/soma-retargeter
 
-The optional pretrained models and NVIDIA sample motion files have their own
-terms and are excluded from this distribution. Third-party dependencies
-retain their own licenses. The static editor bundle includes Three.js and
-Zod, with their license texts in licenses.txt.
+The Git repository excludes pretrained weights. Builds with the optional
+SOMA conversion deliver the NVIDIA Open Model Agreement and model attribution
+with the files. See studio/site/soma/LICENSE.txt and NOTICE.txt.
+NVIDIA sample motion files are excluded. Third-party dependencies retain
+their own licenses. The static editor includes Three.js and Zod, with their
+license texts in licenses.txt.
 
 GitHub and the Invertocat logo (studio/github.svg) are trademarks of
 GitHub, Inc. The mark links to this project's source on GitHub and is

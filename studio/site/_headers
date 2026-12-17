@@ -17,3 +17,7 @@
 
 /studio.css
   Cache-Control: public, max-age=0, must-revalidate
+
+/soma/*
+  Cache-Control: public, max-age=31536000, immutable, no-transform
+  X-Robots-Tag: noindex

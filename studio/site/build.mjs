@@ -1,9 +1,12 @@
-// Package only the public editor. Never walk the checkout, user library or model folder.
+// Only an explicit --soma build includes the verified, separately licensed model.
 import {build,transform} from 'esbuild'
+import {packageSoma} from './soma/package.mjs'
 import {mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {createHash} from 'node:crypto'
-const site=import.meta.dirname,root=resolve(site,'../..'),out=join(site,'dist')
+const site=import.meta.dirname,root=resolve(site,'../..')
+const soma=process.argv.includes('--soma')?packageSoma(process.env.STUDIO_SOMA_DIR||join(root,'web/model')):null
+const out=join(site,soma?'dist-soma':'dist')
 const get=path=>readFileSync(join(site,path))
 const text=path=>get(path).toString('utf8')
 const domain='https://motionbricks.arielnathan.com'
@@ -19,6 +22,7 @@ const info=[
 ].map(([type,key,value])=>'<meta '+type+'="'+key+'" content="'+value+'">').join('\n')
 const bundle=await build({
  absWorkingDir:root,entryPoints:['studio/studio.mjs'],bundle:true,write:false,platform:'browser',
+ define:{STUDIO_SOMA:JSON.stringify(soma?.manifest??null)},
  format:'esm',minify:true,legalComments:'inline',target:'es2022',metafile:true,
  alias:{three:join(root,'playground/node_modules/three/build/three.module.js')},
  plugins:[{name:'browser-adapter',setup(b){
@@ -47,18 +51,20 @@ const assets={
  'index.html':html,'studio.js':js,'studio.css':css,'logo.svg':get('../logo.svg'),'github.svg':get('../github.svg'),
  'playground/data/soma_skeleton.json':get('../../playground/data/soma_skeleton.json'),
  'preview.jpg':get('preview.jpg'),'_headers':get('_headers'),
+ ...soma?.assets,
  'licenses.txt':['../../NOTICE','../../LICENSE','../../playground/node_modules/three/LICENSE','../mcp/node_modules/zod/LICENSE'].map(text).join('\n\n')
 }
+if(soma)assets['licenses.txt']+='\n\n'+text('soma/NOTICE.txt')+'\n\n'+text('soma/LICENSE.txt')
 mkdirSync(out,{recursive:true})
 for(const file of readdirSync(out,{recursive:true,withFileTypes:true})){
  const path=join(file.parentPath,file.name).slice(out.length+1).replaceAll('\\','/')
- if(file.isDirectory()&&['playground','playground/data'].includes(path))continue
+ if(file.isDirectory()&&Object.keys(assets).some(name=>name.startsWith(path+'/')))continue
  if(!file.isFile()||!Object.hasOwn(assets,path))throw Error('Unrecognized file in deployment directory: '+path)
 }
 for(const [file,value] of Object.entries(assets)){
  const path=join(out,file)
  mkdirSync(resolve(path,'..'),{recursive:true})
- if(/localhost:\d+|C:[\\/]Users[\\/]|127\.0\.0\.1:3861/i.test(Buffer.from(value).toString('utf8')))throw Error('Private or local reference in '+file)
+ if(!file.endsWith('.bin')&&/localhost:\d+|C:[\\/]Users[\\/]|127\.0\.0\.1:3861/i.test(Buffer.from(value).toString('utf8')))throw Error('Private or local reference in '+file)
  writeFileSync(path,value)
- console.log(digest(value),Buffer.byteLength(value),file)
+ if(!file.startsWith('soma/'))console.log(digest(value),Buffer.byteLength(value),file)
 }

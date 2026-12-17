@@ -6,9 +6,13 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "build": "node build.mjs",
+    "build:soma": "node build.mjs --soma",
     "test": "node check.mjs",
+    "test:soma": "node check-soma.mjs",
     "preview": "node preview.mjs",
-    "deploy": "npm run build && cf deploy ./dist"
+    "preview:soma": "node preview.mjs --soma",
+    "deploy": "npm run build && cf deploy ./dist",
+    "deploy:soma": "npm run build:soma && cf deploy ./dist-soma"
   },
   "devDependencies": {
     "cf": "1.1.0",

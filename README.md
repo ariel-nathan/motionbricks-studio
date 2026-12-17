@@ -10,7 +10,7 @@ Pose a 3D character, blend movements and export animations from your browser. St
 
 Open [Wave](https://motionbricks.arielnathan.com/?motion=wave&frame=18&view=front), select a hand and rotate it. Move the playhead, add a key with **K** and adjust the pose again. Press **Space** to preview the result.
 
-- **Generate** a walk, jog, run or crouch walk. Tune the pace, change the arm swing or blend two clips.
+- **Generate** a walk, jog, run or crouch walk. To make a traveling gait or generate a transition with the model, choose **SOMA · WebGPU** in either generation dialog.
 - **Direct an agent** through WebMCP or the local MCP server. For a quick demonstration, choose **Agents → Load example → Create motions** in the web editor.
 - **Export** a rigged GLB, BVH, JSON or a ZIP motion pack. See [formats and rig compatibility](studio/exchange.md).
 
@@ -34,7 +34,11 @@ For the browser-only edition with on-device storage and procedural generation, f
 
 ## Optional WebGPU generation
 
-The [runtime](web/src/) can use the SOMA model to synthesize motion between poses. You'll need WebGPU with shader F16 support, Git LFS and a Python environment. The conversion below was tested with Python 3.12. Start at the repository root with a fresh virtual environment active.
+In the [web editor](https://motionbricks.arielnathan.com/), open **Generate gait** or **Generate transition** and choose **SOMA · WebGPU**. Studio fetches about 310 MiB on first use, caches the verified parts when storage is available and runs inference on your GPU. You can stop and resume a transfer or clear the model cache without losing saved animations. See the [browser guide](studio/site/README.md#generate-motion) for device requirements.
+
+### Local conversion for developers
+
+Only the desktop workspace and self-hosted model builds need a conversion. Use Git LFS and a fresh Python environment at the repository root. The following commands were tested with Python 3.12.
 
 ```sh
 git clone --no-checkout https://github.com/NVlabs/motionbricks.git motionbricks
@@ -46,7 +50,7 @@ python web/py/fold.py fp32
 python web/py/compile_graph.py web/build/soma_fp32_n1_basic.onnx soma_f16 --wfmt f16
 ```
 
-This produces `web/model/soma_f16.json` and `web/model/soma_f16.bin` (about 363 MiB together). Restart the local editor, or open **Generate gait → Choose SOMA files** in the web editor and select both files. The web editor reads them locally.
+This produces `web/model/soma_f16.json` and `web/model/soma_f16.bin` (about 363 MiB together). Restart the local editor or select both files under **Use local files** in the web editor. The web editor reads them locally.
 
 The local [character playground](http://127.0.0.1:3861/playground/) uses the generated starter pack and the converted model. For evaluation with NVIDIA sample clips, see [the separate export script](playground/py/export_pose_library.py). Keep its sample library local.
 
@@ -65,4 +69,4 @@ The [Studio guide](studio/README.md) covers browser tests, Blender and controlle
 
 MotionBricks Studio is an independent project released under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the JavaScript adaptations, SOMA reference skeleton and third-party credits. The GitHub mark belongs to GitHub.
 
-NVIDIA's model weights, evaluation clips and derived sample library are excluded. Review the [NVIDIA Open Model Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/) for the optional model and the [sample data terms](https://github.com/NVlabs/motionbricks/blob/main/assets/motions/LICENSE.txt) for the evaluation clips.
+The optional model is licensed by NVIDIA Corporation under the [NVIDIA Open Model Agreement](studio/site/soma/LICENSE.txt). The web editor serves a [converted copy](studio/site/soma/NOTICE.txt) on demand. The Git repository excludes weights. NVIDIA's [evaluation clips](https://github.com/NVlabs/motionbricks/blob/main/assets/motions/LICENSE.txt) and derived sample library are excluded from both Git and the website.

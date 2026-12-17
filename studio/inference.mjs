@@ -178,13 +178,14 @@ export function makeInference(skel,progress=()=>{},files=null) {
     check(device===d,'The WebGPU device disconnected. Generate again to reconnect.')
   }
   function release() {
+    files?.cancel?.()
     const old=device
     engine=device=null
     old?.destroy()
   }
   async function load() {
     if (engine) return engine
-    progress('Checking local model',0)
+    progress('Checking WebGPU',0)
     check(globalThis.navigator?.gpu,'WebGPU is unavailable. Use a browser with hardware acceleration on localhost or HTTPS.')
     let bytes=files?.bytes
     if(!files){
@@ -207,7 +208,7 @@ export function makeInference(skel,progress=()=>{},files=null) {
     const onProgress=(done,total)=>{
       if (device===d) progress('Loading model · '+Math.round(done/1048576)+' / '+Math.round(total/1048576)+' MiB',.8*done/total)
     }
-    const {graph,weights}=files?files.load(onProgress):await loadModel(modelPath,{onProgress})
+    const {graph,weights}=files?await files.load(onProgress):await loadModel(modelPath,{onProgress})
     connected(d)
     const result=await MotionBricks.create(d,graph,weights,rig,{onStage:stage=>{
       connected(d)
@@ -220,12 +221,23 @@ export function makeInference(skel,progress=()=>{},files=null) {
 
   // Keep a single inference in flight. A live tool and a person can both
   // request a preview, but the GPU uses one shared scratch buffer.
-  async function run(context,targets,tokens,early=0) {
+  async function exclusive(action) {
     alive()
     check(!busy,'Another motion is generating. Wait for it to finish and retry.')
     busy=true
     try {
-      const model=await load(), frames=[]
+      return await action(await load())
+    } catch (error) {
+      release()
+      throw error
+    } finally {
+      busy=false
+    }
+  }
+
+  function run(context,targets,tokens,early=0) {
+    return exclusive(async model=>{
+      const frames=[]
       for (let i=0; i<targets.length; i++) {
         connected(model.device)
         const target=targets[i](context[3][0])
@@ -245,12 +257,7 @@ export function makeInference(skel,progress=()=>{},files=null) {
       validate(skel,frames,'Generated motion')
       progress('Motion ready',1)
       return {frames,loop:false,path:cameraPath(frames)}
-    } catch (error) {
-      release()
-      throw error
-    } finally {
-      busy=false
-    }
+    })
   }
 
   async function transition(fromClip,toClip,{fromFrame,toFrame}={}) {
@@ -306,5 +313,5 @@ export function makeInference(skel,progress=()=>{},files=null) {
     release()
     maker=null
   }
-  return {transition,gait,dispose}
+  return {transition,gait,dispose,prepare:()=>exclusive(()=>{})}
 }

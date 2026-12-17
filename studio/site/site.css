@@ -1,5 +1,17 @@
 #storage{color:var(--muted);font-size:12px;cursor:help;padding:0 6px;white-space:nowrap}
-#chooseModel{margin-top:12px}
+.generator{margin-bottom:16px}
+.generator .tabs{margin:0}
+.generator .tabs button{min-height:30px;gap:6px}
+.generator .tabs [aria-pressed=true]{color:var(--accent);background:var(--selected)}
+.generator .tabs [aria-pressed=true]:before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+.generator .tabs [aria-pressed=true]:disabled{opacity:1}
+.generator .note{margin:9px 0 1px;line-height:1.5}
+.generator progress{margin:7px 0}
+.modelLinks{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.modelLinks button,.modelLinks a{font-size:12px;min-height:25px;padding:0;color:var(--muted)}
+.modelLinks a,.modelLinks button:hover,.modelLinks a:hover{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.modelLinks button:hover,.modelLinks a:hover{background:none}
+.modelLinks button:last-child{color:var(--accent);margin-left:auto}
 #plan{background:#121317;color:var(--text);border:1px solid var(--border);border-radius:7px;resize:vertical;font:12px/1.4 var(--mono);padding:10px;width:100%}
 #plan:focus{outline:1px solid var(--accent)}
 #contents .planButtons{display:flex;align-items:center;gap:10px;margin:14px 0}

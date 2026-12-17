@@ -13,6 +13,7 @@
 /studio/local/
 /studio/review/
 /studio/site/dist/
+/studio/site/dist-soma/
 /studio/site/.cloudflare/
 /studio/site/.wrangler/
 /studio/*.blend*

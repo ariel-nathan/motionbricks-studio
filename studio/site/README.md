@@ -6,13 +6,19 @@
 
 **Save as** stores sampled motion in IndexedDB for this origin and browser profile. Clearing site data removes saved work. If browser storage is unavailable the library says **Tab only** and saves last until the tab closes. Unsaved keyframe edits stay in their tab. Use **Export → ZIP** for a backup or to move work to another browser or the [desktop workspace](../README.md). Open a pack with **Import** or drop it on the editor.
 
-The hosted build serves static assets only. The build includes the rest skeleton and code that computes the starter clips. Model files, private libraries, agent credentials, sample recordings and local workspace endpoints stay outside the deployment.
+The hosted build serves static assets only. The initial editor loads the rest skeleton and computes the starter clips. Private libraries, agent credentials, evaluation clips and local workspace endpoints stay outside the deployment.
 
 ## Generate motion
 
 Generate transition blends two source frames and fits foot contacts. Generate gait builds in-place walk, jog, run or crouch walk cycles with six adjustable controls. These procedural tools work without WebGPU.
 
-For neural generation, use a browser with WebGPU and shader F16. In either generation dialog choose **Choose SOMA files** and select both converted files, `soma_f16.json` and `soma_f16.bin`. See the [runtime notes](../../README.md) for conversion. The browser streams the weights to the local GPU on first use. Selecting files enables the SOMA transition engine and 11 gait presets. Switch back to procedural motion or reload the page to release the files. They are neither uploaded nor stored in the browser library.
+For a traveling gait or a model-generated transition, open either generation dialog and choose **SOMA · WebGPU**. The first use transfers about 310 MiB. Once ready, choose one of 11 directional presets or pick the two poses to connect, then choose **Generate and save**. The model serves both tools and any WebMCP client enabled in the same tab.
+
+- Studio checks WebGPU before fetching the model. The adapter needs a storage buffer of at least 380,545,536 bytes plus room for inference. You can always switch back to **Procedural**.
+- **Stop loading** or close the dialog to cancel. Click **SOMA · WebGPU** again to resume. When browser storage is available Studio keeps verified parts in Cache Storage and reuses them after a reload. Private browsing, quota limits and eviction can require another transfer.
+- **Clear model cache** removes only the downloaded files. Switch to **Procedural** to release the GPU session. **Use local files** accepts a [converted pair](../../README.md#local-conversion-for-developers) and keeps it in this tab. Poses, clips and local files stay on your device.
+
+Studio uses its own [WebGPU runtime](../../web/src/). The [NVIDIA Open Model Agreement](soma/LICENSE.txt) and [model notice](soma/NOTICE.txt) travel with the conversion.
 
 ## Agents
 
@@ -35,15 +41,29 @@ npm --prefix studio/site run build
 npm --prefix studio/site run preview
 ```
 
-Preview on [127.0.0.1:3876](http://127.0.0.1:3876). Use `npm --prefix studio/site test` for isolated Playwright tests. Install Chromium through Playwright or specify its executable with `CHROMIUM_PATH`. Set `STUDIO_MODEL_DIR` to the converted files' directory to exercise local GPU inference during tests. `TEST_WEBMCP=1` opts into the Chromium WebMCP feature flag for automated testing. Set `STUDIO_SITE_URL` to test the live site in a clean profile without model files.
+Preview on [127.0.0.1:3876](http://127.0.0.1:3876). The default build in `dist` is model-free and still accepts local files. Use `npm --prefix studio/site test` for isolated Playwright tests. Install Chromium through Playwright or specify its executable with `CHROMIUM_PATH`. `STUDIO_MODEL_DIR` supplies files for the optional file-picker test. `TEST_WEBMCP=1` opts into Chromium's WebMCP feature flag.
+
+### Include on-demand SOMA
+
+Prepare the [pinned conversion](../../README.md#local-conversion-for-developers) in `web/model` or point `STUDIO_SOMA_DIR` at the directory containing both files. From the repository root run the following commands.
+
+```sh
+npm --prefix studio/site run build:soma
+npm --prefix studio/site run test:soma
+npm --prefix studio/site run preview:soma
+```
+
+This produces `studio/site/dist-soma`. The packager verifies both source hashes and only reads the named model files. It groups the two bytes of each FP16 word into separate lanes and gzips each 8 MiB block. The browser verifies compressed parts against the SHA-256 hashes pinned in the bundle, reverses the byte shuffle into the mapped GPU buffer and keeps the packed parts for reuse.
+
+The test uses a fresh Chromium profile and a WebGPU adapter. It checks interruption, cache repair, a cache-only restart, the procedural fallback, both generation dialogs and an agent-created gait. Set `STUDIO_SITE_URL` to run the public flow on a deployed site. The live SOMA test transfers the model once and skips simulated failures.
 
 ## Publish
 
-The Cloudflare CLI uses [cloudflare.config.ts](cloudflare.config.ts) to publish the assets-only Worker on the custom domain. From this directory with the site's dependencies installed and an authenticated CLI, run the following preflight.
+The Cloudflare CLI uses [cloudflare.config.ts](cloudflare.config.ts) to publish the assets-only Worker on the custom domain. From this directory with the site's dependencies installed and an authenticated CLI, run the following preflight for the hosted model edition.
 
 ```sh
-npm run build
-npx cf deploy ./dist --dry-run
+npm run build:soma
+npx cf deploy ./dist-soma --dry-run
 ```
 
-Review the generated Worker configuration and assets under `.cloudflare/output/v1`. Use `npx cf deploy --prebuilt` to publish that exact preflight build. For a separate domain, update the deployment config and the canonical URL in [build.mjs](build.mjs) first. A Git push alone does not run the deployment.
+Review the generated Worker configuration and assets under `.cloudflare/output/v1`. Use `npx cf deploy --prebuilt` to publish that exact preflight build. Use `npm run build` and `./dist` for a model-free deployment. For a separate domain, update the deployment config and the canonical URL in [build.mjs](build.mjs) first. A Git push alone does not run the deployment.
